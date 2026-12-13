@@ -1,0 +1,3 @@
+# Keep the LaTeX sources and supporting files byte-identical across platforms.
+/paper/** -text
+/presentation/** -text

@@ -1,0 +1,476 @@
+
+\begin{filecontents*}{refs.bib}
+@article{koren,
+  author = {Yehuda Koren and Robert Bell and Chris Volinsky},
+  title = {Matrix Factorization Techniques for Recommender Systems},
+  journal = {Computer},
+  volume = {42}, number = {8}, pages = {30--37}, year = {2009},
+  doi = {10.1109/MC.2009.263}
+}
+
+@inproceedings{hogwild,
+  author = {Feng Niu and Benjamin Recht and Christopher R{\'e} and Stephen J. Wright},
+  title = {{Hogwild!}: A Lock-Free Approach to Parallelizing Stochastic Gradient Descent},
+  booktitle = {Advances in Neural Information Processing Systems 24},
+  year = {2011},
+  url = {https://papers.nips.cc/paper/2011/file/218a0aefd1d1a4be65601cc6ddc1520e-Paper.pdf}
+}
+
+@incollection{mcdiarmid,
+  author = {Colin McDiarmid},
+  title = {On the Method of Bounded Differences},
+  booktitle = {Surveys in Combinatorics, 1989},
+  publisher = {Cambridge University Press}, pages = {148--188}, year = {1989},
+  doi = {10.1017/CBO9781107359949.008}
+}
+
+@article{harper,
+  author = {F. Maxwell Harper and Joseph A. Konstan},
+  title = {The {MovieLens} Datasets: History and Context},
+  journal = {ACM Transactions on Interactive Intelligent Systems},
+  volume = {5}, number = {4}, year = {2015},
+  doi = {10.1145/2827872},
+  note = {Article 19}
+}
+\end{filecontents*}
+
+\documentclass[11pt]{beamer}
+\usetheme{Madrid}
+\usefonttheme{serif}
+
+\usepackage[utf8]{inputenc}
+\usepackage[brazil]{babel}
+\usepackage[T1]{fontenc}
+\usepackage{natbib}
+
+\usepackage{amsmath}
+\usepackage{amsfonts}
+\usepackage{amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{multicol}
+
+\DeclareMathOperator{\sen}{sen}
+\DeclareMathOperator{\tg}{tg}
+
+\setbeamertemplate{caption}[numbered]
+\setbeamertemplate{navigation symbols}{}
+
+\author[Ostadazim, Aghabozorgi]{\textbf{Presenters:}\\
+Mohammad Reza Ostadazim \and Amirmohammad Aghabozorgi}
+\title[ASGD Conflict Statistics]{Conflict Statistics for Asynchronous SGD in Sparse Matrix Factorization}
+
+\newcommand{\email}{email}
+
+\institute[]{Sharif University of Technology}
+\date{Winter 2025}
+
+\bibliographystyle{apalike}
+
+% ---- custom commands ----
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Prob}{\mathbb{P}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\1}{\mathbf{1}}
+\newcommand{\ip}[2]{\langle #1,#2\rangle}
+\newcommand{\norm}[1]{\left\lVert #1 \right\rVert}
+
+\begin{document}
+
+% ---------------------------------------------------------
+\begin{frame}
+\titlepage
+\vspace{-14pt}
+\begin{center}
+    \includegraphics[scale=0.23]{figures/images.png}
+\end{center}
+\end{frame}
+
+% ---------------------------------------------------------
+\section{Roadmap}
+
+\begin{frame}{Talk roadmap}
+A rating changes one user vector and one movie vector.
+How often do two updates share a vector? How many proposed writes survive a batch?
+
+\begin{enumerate}
+\item Identify the two writes in a matrix factorization update.
+\item Count pairs that share a user or a movie.
+\item Compare independent draws with a shuffled epoch.
+\item Test the predictions on MovieLens 100K.
+\item Compare retained writes and test error across batch sizes.
+\end{enumerate}
+
+\textbf{Scope of the experiment}\par
+We simulate competing writes in a single process. Actual parallel speedup requires a separate timing experiment.
+\note{This is the December 2026 revision of the course analysis. The cover retains the term of the original presentation.}
+\end{frame}
+
+% ---------------------------------------------------------
+\section{Optimization Problem and ASGD}
+
+\begin{frame}{Matrix factorization for sparse ratings}
+For a user $u$ and movie $i$, we predict the rating $r$ by the inner
+product of two vectors $x_u,y_i\in\R^k$ \citep{koren}.
+
+\medskip
+\textbf{Training objective}\par
+Minimize the average loss over the $m$ training records. Each record contributes
+\[
+ \ell_{u,i,r}=\tfrac12(r-x_u^\top y_i)^2
+ +\tfrac{\lambda}{2}\bigl(\|x_u\|^2+\|y_i\|^2\bigr).
+\]
+
+\begin{itemize}
+\item The penalty applies each time a vector appears. Its total weight therefore grows with the vector's degree.
+\item Holding either factor matrix fixed gives a convex problem in the other. The joint problem is nonconvex.
+\end{itemize}
+\note{The objective matches the per-rating regularization used in the code. A single global penalty on each vector would require a different update.}
+\end{frame}
+
+\begin{frame}{One SGD step proposes two writes}
+For a rating $(u,i,r)$ let $a=r-x_u^\top y_i$. With learning rate $\eta$,
+one stochastic gradient descent (SGD) step gives
+\[
+\begin{aligned}
+ x_u^+ &= x_u+\eta(a y_i-\lambda x_u),\\
+ y_i^+ &= y_i+\eta(a x_u-\lambda y_i).
+\end{aligned}
+\]
+Both proposals read the \alert{same old vectors}.
+
+\medskip
+\textbf{Why asynchronous SGD is attractive}
+\begin{itemize}
+\item Updates on disjoint vectors can proceed in parallel. Sparse access motivates lock-free SGD \citep{hogwild}.
+\item Many users may rate the same film. Even a sparse matrix can concentrate writes on a few movie vectors.
+\end{itemize}
+\note{A popular film increases the chance of interference. Whether an overwrite occurs then depends on the system's write rule and timing.}
+\end{frame}
+
+% ---------------------------------------------------------
+\section{Conflict Model}
+
+\begin{frame}{Which updates compete for a write?}
+Two updates \alert{conflict} if they touch the same user or the same movie.
+Consider three ratings with $u\ne v$ and $i\ne j$.
+
+\begin{center}
+\begin{tabular}{@{}cll@{}}
+\toprule
+Order & Rating & Vectors touched\\
+\midrule
+1 & $(u,i)$ & $x_u,\ y_i$\\
+2 & $(u,j)$ & $x_u,\ y_j$\\
+3 & $(v,j)$ & $x_v,\ y_j$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{itemize}
+\item Updates 1 and 2 share user $u$.
+\item Updates 2 and 3 share movie $j$.
+\item Updates 1 and 3 share neither vector.
+\end{itemize}
+We count \alert{two conflicting pairs} among the three possible pairs.
+\note{This example will also illustrate why an update can keep one write and lose the other. A conflict describes shared access, independently of timing.}
+\end{frame}
+
+\begin{frame}{Endpoint frequencies determine the conflict rate}
+Draw twice, independently and uniformly, from a list $\Omega$ of $m$ ratings.
+Let $c_{ui}$ count copies of $(u,i)$ and $d_u,d_i$ count incident records.
+
+\[
+ H_U=\sum_u(d_u/m)^2,\quad H_V=\sum_i(d_i/m)^2,
+ \quad H_{UV}=\sum_{u,i}(c_{ui}/m)^2 .
+\]
+\begin{block}{Lemma (pairwise conflict probability)}
+A pair can match both endpoints. Inclusion--exclusion gives
+\[
+ p=\Prob(\text{same user or same movie}\mid\Omega)=H_U+H_V-H_{UV}.
+\]
+\end{block}
+If each user--movie pair occurs once, only drawing the same record twice matches both endpoints. Then $H_{UV}=1/m$.
+\note{These sums are Herfindahl indices. The joint term handles repeated user--movie pairs, even if they occur on separate rows.}
+\end{frame}
+
+\begin{frame}{Two positions in a shuffled epoch}
+\textbf{With replacement}\par
+The second draw repeats the first index with probability $1/m$.
+This always creates a conflict. Otherwise the indices are distinct.
+\[
+ p=\frac1m+\left(1-\frac1m\right)p_{\mathrm{nr}} .
+\]
+
+\textbf{Without replacement}\par
+Two distinct positions in a uniform shuffle give the conditional rate
+\[
+ p_{\mathrm{nr}}=\frac{mp-1}{m-1},\qquad m\ge2.
+\]
+
+\textbf{Example}\par
+If no two records share an endpoint, independent draws still conflict
+with probability $1/m$. Two shuffled positions never conflict.
+\note{Different indices can still carry the same labels. The correction removes repeated indices, leaving the contribution of duplicate records.}
+\end{frame}
+
+% ---------------------------------------------------------
+\section{Main Theoretical Results}
+
+\begin{frame}{Counting conflicts among $T$ independent draws}
+Let $C_T$ count all conflicting pairs among $T$ draws with replacement.
+Each of the $N=\binom{T}{2}$ pairs has probability $p$ of a match.
+\[
+ \E[C_T\mid\Omega]=Np .
+\]
+\textbf{Why the pair indicators can be dependent}\par
+Two pairs can share a draw $E=(u,i)$. Given this draw, each other
+record matches it with probability $g(u,i)=(d_u+d_i-c_{ui})/m$.
+
+\begin{block}{Conditional variance}
+\[
+ \operatorname{Var}(C_T\mid\Omega)=Np(1-p)+6\binom{T}{3}
+ \operatorname{Var}(g(E)\mid\Omega).
+\]
+\end{block}
+Each triple gives three overlapping pairs of indicators. The variance expansion counts each covariance twice.
+\note{Disjoint pairs are independent. For pairs sharing a draw, condition on that draw to get the common conditional mean. Its variance is the covariance of the indicators.}
+\end{frame}
+
+\begin{frame}{When the rating graph is a random sample}
+Suppose $m$ independent records have a common edge law $\pi$
+with user and movie marginals $\alpha,\beta$. Two fresh records conflict with probability
+\[
+ q=\|\alpha\|_2^2+\|\beta\|_2^2-\sum_{u,i}\pi_{ui}^2 .
+\]
+
+\begin{block}{Proposition (resampling the observed list)}
+\[
+ \E p=\frac1m+\left(1-\frac1m\right)q,\qquad
+ \E C_T=\binom{T}{2}\E p .
+\]
+\end{block}
+For independent endpoints, write $A=\|\alpha\|_2^2$ and $D=\|\beta\|_2^2$.
+Then $q=A+D-AD$. Subtracting $AD$ prevents double counting.
+\note{Of the m squared ordered pairs of indices, m diagonal terms always match. Dropping the nonnegative joint match probability gives the upper bound in the article.}
+\end{frame}
+
+\begin{frame}{How far can the empirical rate move?}
+Among $m^2$ ordered pairs of records, changing one record can change
+at most $2(m-1)$ matches. Each diagonal pair still matches itself.
+
+\begin{block}{Bounded differences for independent records}
+For $m\ge2$ and $t>0$, McDiarmid's inequality gives
+\[
+ \Prob(|p-\E p|\ge t)
+ \le 2\exp\!\left(-\frac{m^3t^2}{2(m-1)^2}\right)
+ \le 2\exp(-mt^2/2).
+\]
+\end{block}
+At $m=80{,}000$ the simpler 95\% margin is \alert{0.00960}.
+It exceeds the entire MovieLens conflict rate of $0.00378$.
+
+\medskip
+This guarantee concerns repeated random graphs \citep{mcdiarmid}.
+Our simulations condition on one fixed graph.
+\note{The sensitivity for one record is at most twice m minus two divided by m squared. The resulting bound is conservative at this scale.}
+\end{frame}
+
+% ---------------------------------------------------------
+\section{Numerical Experiments}
+
+\begin{frame}{About one in 265 training pairs shares a vector}
+MovieLens 100K has 80,000 training ratings and 20,000 test ratings
+in the official first split \citep{harper}.
+
+\begin{center}
+\begin{tabular}{@{}lr@{}}
+\toprule
+Training graph & Value\\
+\midrule
+Users and active movies & 943 and 1,650\\
+User concentration $H_U$ & 0.00209422\\
+Movie concentration $H_V$ & 0.00169584\\
+Joint concentration $H_{UV}$ & 0.00001250\\
+Independent draws $p$ & 0.00377756\\
+Distinct positions $p_{\mathrm{nr}}$ & 0.00376510\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The independent rate is \alert{2.27 times} the probability under uniform,
+independent choices of an active user and movie.
+\note{Training covers 1,650 of 1,682 movies. The reference equals one over 943 plus one over 1,650 minus one over their product. It permits unobserved combinations.}
+\end{frame}
+
+\begin{frame}{A window of 64 draws contains 2,016 pairs}
+\begin{center}
+\includegraphics[width=0.79\linewidth]{../results/figures/windows.png}
+\end{center}
+At $T=64$, the mean over 100,000 windows was \alert{7.627} pairs
+(standard error 0.0091). The prediction was 7.616.
+\note{The axes are logarithmic. Most error bars fit inside the markers. The variance is 8.3511 after accounting for dependence, versus 7.5868 under a false independence assumption. The simulated variance was 8.4070.}
+\end{frame}
+
+\begin{frame}{How often does any conflict occur?}
+Markov's inequality bounds the probability of at least one match.
+\[
+ \Prob(C_T\ge1\mid\Omega)\le\min\left\{1,\binom{T}{2}p\right\}.
+\]
+\begin{center}
+\small
+\begin{tabular}{@{}rrrr@{}}
+\toprule
+$T$ & Exact mean count & Observed frequency & Upper bound\\
+\midrule
+2 & 0.00378 & 0.00347 & 0.00378 \\
+4 & 0.02267 & 0.02242 & 0.02267 \\
+8 & 0.10577 & 0.10038 & 0.10577 \\
+16 & 0.45331 & 0.36663 & 0.45331 \\
+32 & 1.87367 & 0.84868 & 1.00000 \\
+64 & 7.61555 & 0.99961 & 1.00000 \\
+\bottomrule
+\end{tabular}
+\end{center}
+At $T=32$, the expected count exceeds one, yet about \alert{15\%}
+of windows contain no conflicting pair.
+\note{The frequency column estimates the probability of any conflict from 100,000 independent windows per size. The upper bound stops being informative by 32 draws.}
+\end{frame}
+
+\begin{frame}{Which writes survive a batch?}
+All three proposals read a common snapshot. For each vector, only
+the last write in batch order survives.
+
+\begin{center}
+\begin{tabular}{@{}clll@{}}
+\toprule
+Order & Rating & User write & Movie write\\
+\midrule
+1 & $(u,i)$ & \alert{Overwritten by 2} & Keep $y_i$\\
+2 & $(u,j)$ & Keep $x_u$ & \alert{Overwritten by 3}\\
+3 & $(v,j)$ & Keep $x_v$ & Keep $y_j$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Four of six writes survive}\par
+Update 2 keeps its user write but loses its movie write.
+Each distinct vector keeps exactly one proposal.
+
+\medskip
+If one user rates three different films, all three pairs conflict
+but only two writes disappear.
+\note{For unique user--movie pairs, a block hit three or more times creates more pairs than lost writes. Equality holds if every block receives at most two proposals.}
+\end{frame}
+
+\begin{frame}{Predicting retention in a shuffled epoch}
+A block of degree $d$ is absent if all $b$ ratings come from the other
+$m-d$ records. Sum over the multiset $\mathcal D$ of user and movie
+degrees to get the expected number of surviving writes.
+\[
+ L_b=\sum_{d\in\mathcal D}
+       \left[1-\frac{\binom{m-d}{b}}{\binom{m}{b}}\right].
+\]
+\begin{block}{Expected fraction of retained writes}
+For $m=fB+s$ with $0\le s<B$,
+\[
+ \E[\rho_B\mid\Omega]=\frac{fL_B+L_s}{2m}.
+\]
+\end{block}
+At $B=512$, an epoch has 156 full batches and one batch of 128.
+Every attempted write gets equal weight.
+\note{Every block contributes an indicator. Linearity of expectation works even though batches from a single permutation are dependent.}
+\end{frame}
+
+\begin{frame}{Five seeds give twenty matched training runs}
+\textbf{Training protocol}
+\begin{itemize}
+\item Use rank 20, learning rate $0.01$, penalty $0.02$ and five epochs.
+\item Initialize factors with independent $\mathcal N(0,0.1^2)$ entries.
+\item For each seed from 0 to 4, reuse the initial factors and rating order
+across batch sizes $1,16,64,512$. At $B=1$ the algorithm is sequential SGD.
+\end{itemize}
+
+\medskip
+\textbf{Test protocol}
+\begin{itemize}
+\item Compute root mean squared error (RMSE) on all 20,000 test ratings without clipping predictions.
+\item For 32 ratings of unseen movies predict the training mean, $3.52835$.
+Using it everywhere gives RMSE $1.15368$.
+\end{itemize}
+\note{Each seed uses separate streams for initialization and shuffling. The unseen movies have no trained factors. The fallback uses only training ratings.}
+\end{frame}
+
+\begin{frame}{Retention and prediction error across five seeds}
+\begin{center}
+\small
+\begin{tabular}{@{}rrrrr@{}}
+\toprule
+& \multicolumn{2}{c}{Retained writes} & \multicolumn{2}{c}{Test RMSE}\\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+$B$ & Predicted & Mean & Mean & Sample SD\\
+\midrule
+1 & 1.00000 & 1.00000 & 1.01523 & 0.00130 \\
+16 & 0.98607 & 0.98596 & 1.01575 & 0.00122 \\
+64 & 0.94406 & 0.94390 & 1.01793 & 0.00126 \\
+512 & 0.67853 & 0.67854 & 1.04231 & 0.00093 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{How to read the comparison}
+\begin{itemize}
+\item The prediction uses only block degrees and batch size.
+\item Each row reports the same five seeds on the same split.
+\item The SD measures variation across seeds. New datasets would introduce another source of uncertainty.
+\end{itemize}
+\note{The results file also reports warm-only error and paired differences using unrounded values. Every setting processes the same number of records.}
+\end{frame}
+
+\begin{frame}{Retained writes follow the occupancy prediction}
+\begin{center}
+\includegraphics[width=0.79\linewidth]{../results/figures/retention.png}
+\end{center}
+At $B=512$, \alert{67.854\%} of proposed writes survive. The largest
+absolute gap between predicted and observed retention is $0.000159$ at $B=64$.
+\note{The comparison uses unrounded values. The order of the edges determines retention regardless of the initial factors and learning rate.}
+\end{frame}
+
+\begin{frame}{Mean test RMSE is highest at $B=512$}
+\begin{center}
+\includegraphics[width=0.79\linewidth]{../results/figures/rmse.png}
+\end{center}
+All five seeds give higher RMSE at $B=512$ than at $B=1$.
+The mean paired increase is \alert{0.02707} with sample SD $0.00083$.
+\note{The error bars in the plot show sample SD at each batch size. The statistic below the plot pairs runs within seed before computing the SD of the changes.}
+\end{frame}
+
+% ---------------------------------------------------------
+\section{Discussion and Conclusion}
+
+\begin{frame}{What can the rating graph tell us?}
+\textbf{Conflict frequency}\par
+Endpoint frequencies and repeated pairs determine the chance of
+overlap. The sampling rule determines whether a record can match itself.
+
+\medskip
+\textbf{Retained writes}\par
+Counting distinct vectors predicts the fraction of surviving writes
+under the last-writer-wins rule. A count alone cannot predict the
+direction or size of the missing gradients.
+
+\medskip
+\textbf{A controlled next experiment}\par
+Replay each batch from the same snapshot with all proposed increments
+summed per vector. Compare the two resulting steps to measure the
+effect of dropping writes while holding staleness fixed.
+\note{Our simulation changes stale reads and write loss together. It gives no general convergence guarantee or parallel timing result.}
+\end{frame}
+
+\begin{frame}{References}
+\small
+\bibliography{refs}
+\end{frame}
+
+\end{document}

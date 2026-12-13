@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "Please cite this course project and acknowledge MovieLens separately if you use the data."
+type: software
+title: "Conflict Statistics for Asynchronous SGD in Sparse Matrix Factorization"
+authors:
+  - family-names: Ostadazim
+    given-names: Mohammad Reza
+    affiliation: Sharif University of Technology
+  - family-names: Aghabozorgi
+    given-names: Amirmohammad
+    affiliation: Sharif University of Technology
+abstract: >-
+  Course project on degree-based conflict probabilities, occupancy and
+  stale-read simulations for sparse matrix factorization on MovieLens 100K.
+keywords:
+  - matrix factorization
+  - stochastic gradient descent
+  - concentration inequalities
+  - recommender systems

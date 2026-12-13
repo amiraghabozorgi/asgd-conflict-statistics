@@ -1,0 +1,413 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{enumitem}
+\usepackage{float} % for [H] figure placement
+
+% ---- theorem environments ----
+\newtheorem{lemma}{Lemma}
+\newtheorem{proposition}{Proposition}
+\newtheorem{theorem}{Theorem}
+
+% ---- notation ----
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Prob}{\mathbb{P}}
+\newcommand{\1}{\mathbf{1}}
+\newcommand{\ip}[2]{\langle #1,#2\rangle}
+\newcommand{\norm}[1]{\lVert #1\rVert}
+
+\title{Conflict Statistics for Asynchronous SGD in Sparse Matrix Factorization\\
+\large and a Degree-Based Bound on the Expected Number of Conflicts}
+\author{Mohammad Reza Ostadazim \\ Amirmohammad Aghabozorgi}
+\date{February 18, 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+A sparse rating matrix can still concentrate updates on a few popular
+movies. We derive the probability that two stochastic gradient updates
+share a factor vector and the variance of the number of conflicting pairs.
+We bound the fluctuations of the conflict probability for independent
+records. In a shuffled epoch, an occupancy calculation predicts how many
+writes survive when only the last proposal for each vector takes effect.
+On MovieLens 100K the pair probability is $0.003778$. With batches of
+512, the predicted and observed retained fractions are $0.67853$ and
+$0.67854$. Across five seeds the mean test root mean squared error (RMSE) rises from
+$1.01523$ for sequential training to $1.04231$ at this batch size.
+\end{abstract}
+
+\section{Introduction and problem statement}
+
+\paragraph{Sparse updates.}
+A film with many ratings can attract competing writes even if most entries
+of the rating matrix are missing. Lock-free stochastic gradient descent
+(SGD) exploits sparse access~\cite{hogwild}. Distributed matrix factorization
+can also schedule disjoint blocks~\cite{gemulla}. We ask how often updates
+share a vector and how many writes survive a batch of competing proposals.
+
+\paragraph{Training objective.}
+Let $\Omega=((u_j,i_j,r_j))_{j=1}^m$ be a list of $m\ge1$ ratings on finite
+user and item sets $U,V$. For $x_u,y_i\in\mathbb R^k$, predict rating $r$ by
+$x_u^\top y_i$~\cite{koren}. We minimize the average of the per-rating losses
+\begin{equation}\label{eq:loss}
+ \ell_{u,i,r}=\tfrac12(r-x_u^\top y_i)^2+
+ \tfrac{\lambda}{2}\bigl(\|x_u\|^2+\|y_i\|^2\bigr),\qquad \lambda\ge0.
+\end{equation}
+Each vector incurs the penalty once per incident record. With residual
+$a=r-x_u^\top y_i$ and learning rate $\eta>0$, one step gives
+\begin{equation}\label{eq:step}
+ x_u^+=x_u+\eta(a y_i-\lambda x_u),\qquad
+ y_i^+=y_i+\eta(a x_u-\lambda y_i).
+\end{equation}
+Both proposals use the same old vectors. A uniform draw gives an unbiased
+gradient of the average loss at fixed factors. Later draws in a shuffled
+epoch depend on the records already processed.
+
+\paragraph{Two measures of contention.}
+For a window of $T$ independent draws we count pairs of updates that share a
+vector. For a shuffled batch of size $B$ we count the distinct vectors that
+receive a write. These quantities answer different questions even on the same graph.
+\newpage
+
+\section{Conflicts on a fixed rating graph}
+Two records conflict when their updates share a user or an item. Write
+$h((u,i),(v,j))=\1\{u=v\ \text{or}\ i=j\}$. This event identifies potential
+contention even if a scheduler eventually serializes both writes.
+
+Let $c_{ui}$ count occurrences of $(u,i)$ and let
+$d_u=\sum_i c_{ui}$ and $d_i=\sum_u c_{ui}$ count incident records, including
+repetitions. For independent uniform draws $E,E'$ of record indices, we use
+their edge labels in $h$ and write $p=\Prob(h(E,E')=1\mid\Omega)$. Define the
+Herfindahl indices of the endpoint and joint distributions by
+\[
+  H_U=\sum_u(d_u/m)^2,\qquad H_V=\sum_i(d_i/m)^2,\qquad
+  H_{UV}=\sum_{u,i}(c_{ui}/m)^2 .
+\]
+\begin{lemma}[Pairwise overlap]\label{prop:pair}
+With replacement, and then for two different uniformly selected indices when
+$m\ge2$, the respective probabilities are
+\begin{equation}\label{eq:pair}
+ p=H_U+H_V-H_{UV},\qquad p_{\mathrm{nr}}=\frac{mp-1}{m-1}.
+\end{equation}
+For unique user--item pairs, $H_{UV}=1/m$.
+\end{lemma}
+\begin{proof}
+The user and item matches have probabilities $H_U$ and $H_V$.
+Their intersection requires identical edge labels and has probability $H_{UV}$.
+Inclusion--exclusion yields $p$. The two sampled indices coincide with probability
+$1/m$, in which case a conflict is certain. Thus $p=1/m+(1-1/m)p_{\mathrm{nr}}$.
+For unique labels, $\sum c_{ui}^2=m$.
+\end{proof}
+A matching illustrates the distinction. Its edges share no endpoints, yet
+$p=1/m$ because one index can appear twice. In a star every pair shares the
+central vertex, so both probabilities equal one for $m\ge2$.
+
+\subsection{The number of conflicting pairs}
+Let $E_1,\ldots,E_T$ be independent uniform draws with replacement, conditional
+on $\Omega$. Set $C_T=\sum_{a<b}h(E_a,E_b)$, $N=\binom{T}{2}$ and
+$g(u,i)=(d_u+d_i-c_{ui})/m$. The function $g$ gives the probability of a
+match to a fixed edge. Put $\sigma_g^2=\operatorname{Var}(g(E)\mid\Omega)$.
+\begin{proposition}[Conditional moments]\label{prop:moments}
+For integer $T\ge1$,
+\begin{align}
+ \E[C_T\mid\Omega]&=Np,\label{eq:ct}\\
+ \operatorname{Var}(C_T\mid\Omega)&=Np(1-p)+6\binom{T}{3}\sigma_g^2 .\label{eq:var}
+\end{align}
+\end{proposition}
+\begin{proof}
+Each indicator has mean $p$ and variance $p(1-p)$. Indicators on disjoint
+indices are independent. If two share a draw, they are conditionally independent
+given that draw, with common conditional mean $g(E)$. Their covariance is
+$\E[g(E)^2\mid\Omega]-p^2=\sigma_g^2$. Each triple gives three unordered
+pairs of such indicators. The variance expansion counts each covariance twice.
+\end{proof}
+For a uniform sample without replacement, $T\le m$ and $m\ge 2$, the mean becomes $Np_{\mathrm{nr}}$
+by symmetry. The variance proof uses independence and does not transfer directly.
+\newpage
+
+\section{When the graph itself is random}
+So far the ratings list has been fixed. To quantify variability across hypothetical
+lists, suppose $Z_1,\ldots,Z_m$ are independent edge labels with common law
+$\pi$ on $U\times V$, allowing duplicates. Let $\alpha,\beta$ denote its
+marginals. Within a record, a user and an item may depend on one another.
+Two independent population draws conflict with probability
+\[
+ q=\|\alpha\|_2^2+\|\beta\|_2^2-\sum_{u,i}\pi_{ui}^2 .
+\]
+This follows from the same inclusion--exclusion argument as Lemma~\ref{prop:pair}.
+Here $p$ is random because it is computed from the sampled list.
+
+\begin{proposition}[Finite-sample expectation]\label{prop:mean}
+Under this model
+\begin{equation}\label{eq:mean}
+ \E p=\frac1m+\left(1-\frac1m\right)q
+ \ \le\ \|\alpha\|_2^2+\|\beta\|_2^2+\frac1m .
+\end{equation}
+If $\pi_{ui}=\alpha_u\beta_i$ and $A=\|\alpha\|_2^2$, $D=\|\beta\|_2^2$,
+then $q=A+D-AD$.
+\end{proposition}
+\begin{proof}
+Write $p=m^{-2}\sum_{a,b}h(Z_a,Z_b)$. The $m$ diagonal terms equal one, and
+the remaining $m(m-1)$ terms each have expectation $q$. The bound drops the
+nonnegative intersection and uses $q\ge0$. For independent endpoints, the
+squared joint probabilities sum to $AD$.
+\end{proof}
+For a second stage of $T$ independent draws from this random list,
+the tower property and \eqref{eq:ct} give the expected count bound
+\begin{equation}\label{eq:uncond}
+ \E C_T=\binom{T}{2}\E p
+ \le \binom{T}{2}\left(\|\alpha\|_2^2+\|\beta\|_2^2+\frac1m\right).
+\end{equation}
+
+\begin{theorem}[Bounded differences]\label{thm:tail}
+For $t>0$ and $m\ge2$,
+\begin{equation}\label{eq:tail}
+ \Prob\{|p-\E p|\ge t\}
+ \le 2\exp\left(-\frac{m^3t^2}{2(m-1)^2}\right)
+ \le 2\exp(-mt^2/2).
+\end{equation}
+\end{theorem}
+\begin{proof}
+Replacing one record changes at most $2(m-1)$ ordered off-diagonal terms,
+each by at most one. All diagonal entries stay equal to one. The bounded
+differences constants are therefore $c_j=2(m-1)/m^2$. Apply McDiarmid's
+inequality~\cite{mcdiarmid} with exponent $-2t^2/\sum_j c_j^2$.
+\end{proof}
+For $m=1$, $p=1$ deterministically. For $m\ge2$ and $0<\delta<1$, the simpler
+bound implies that, with probability at least $1-\delta$ over the training list,
+\[
+  \E[C_T\mid\Omega]\le\binom{T}{2}
+    \min\left\{1,\E p+\sqrt{2\log(2/\delta)/m}\right\}.
+\]
+This controls the conditional mean. Individual windows still fluctuate according
+to \eqref{eq:var}. At $m=80{,}000$ and $\delta=0.05$ the additive margin for
+$p$ is $0.00960$, larger than the entire MovieLens pair probability.
+Our numerical checks condition on a fixed split and require no population model.
+\newpage
+\section{How many block writes survive a shuffled batch?}
+In the simulator, each epoch begins with a uniform random permutation of the
+training records. Divide the permutation into consecutive batches of size $B$
+and a possibly shorter final batch. Within each batch all records read the
+same snapshot of the factors. Each proposes two writes using \eqref{eq:step}.
+For each block separately, the last proposal in permutation order wins. The
+simulator then starts the next batch from the committed factors.
+
+A batch of three records $(u,i),(u,j),(v,j)$ with $u\ne v$ and $i\ne j$
+illustrates the rule. The second record wins the write to user $u$ but loses
+the write to item $j$. Four of six block writes survive. Here two pairs conflict and
+two writes are lost. For three distinct movies rated by one user, three pairs
+conflict and only two writes are lost.
+
+More generally, suppose all user--movie pairs in the batch are distinct.
+A block with $n\ge1$ proposals contributes $n-1$ lost writes and $\binom{n}{2}$
+conflicting pairs. No pair can share both endpoints. Since $n-1\le\binom{n}{2}$,
+the pair count bounds the number of lost writes from above, with equality
+precisely when no block receives more than two proposals.
+
+\subsection{An occupancy calculation}
+Let $\mathcal D$ be the multiset of user and item degrees, one entry per block.
+Write $K_b$ for the number of distinct blocks touched in a batch of size $b$.
+Each such block receives exactly one committed write.
+\begin{proposition}[Expected retention]\label{prop:ret}
+For a batch occupying any $b$ fixed positions of a uniform permutation,
+\begin{equation}\label{eq:k}
+ L_b:=\E[K_b\mid\Omega]
+ =\sum_{d\in\mathcal D}\left(1-\frac{\binom{m-d}{b}}{\binom{m}{b}}\right),
+ \quad 0\le b\le m,
+\end{equation}
+where $\binom{a}{b}=0$ for $b>a$. If $m=fB+s$ with $0\le s<B$ and
+$1\le B\le m$, the expected fraction of retained writes over the epoch is
+\begin{equation}\label{eq:ret}
+ \E[\rho_B\mid\Omega]=\frac{fL_B+L_s}{2m}.
+\end{equation}
+\end{proposition}
+\begin{proof}
+A fixed block of degree $d$ is absent precisely when the chosen $b$ indices
+all belong to the $m-d$ other records. All $b$-subsets are equally likely.
+Sum the complementary probabilities over blocks, then sum over batches and
+divide by the $2m$ attempted writes. This argument needs only the marginal law
+of each batch. Batches from the same permutation are dependent.
+\end{proof}
+When $B>m$ one batch contains all records. For independent draws with replacement
+the corresponding expectation is $\sum_{d\in\mathcal D}[1-(1-d/m)^b]$, since every draw
+misses a given block independently. We use \eqref{eq:k} for training and compute
+its miss probability as $\prod_{j=0}^{b-1}(1-d/(m-j))$ when $b\le m-d$,
+using logarithms for numerical stability.
+
+\subsection{What the simulator measures}
+At $B=1$ every write survives and the rule reduces to sequential SGD.
+Larger batches change both read staleness and write loss. Retention ignores the
+direction and magnitude of a proposal, so it cannot determine RMSE.
+We simulate batches serially, without worker timing or atomic additions.
+\newpage
+
+\section{MovieLens 100K experiments}
+We used the \href{https://grouplens.org/datasets/movielens/100k/}{MovieLens 100K}
+data from GroupLens at the University of Minnesota~\cite{harper}. The official
+\texttt{u1.base} and \texttt{u1.test} files contain $80{,}000$ and $20{,}000$
+ratings on a 1--5 scale. We verified that the two sets of user--movie keys are
+disjoint and that no key repeats. Training covers all 943 users and 1,650 of
+the 1,682 movies. The training indices are
+\[
+  H_U=0.0020942191,\quad H_V=0.0016958378,\quad H_{UV}=0.0000125 .
+\]
+Thus $p=0.003777556875$ and $p_{\mathrm{nr}}=0.003765103939$ to the precision shown.
+For a uniform active user and an independent uniform active movie the rate is
+$1/943+1/1650-1/(943\cdot1650)\approx0.00166586$. The observed rate is $2.27$ times
+this reference, which allows even unobserved combinations.
+
+\subsection{Independent windows}
+We simulated $R=100{,}000$ independent windows for each $T$ in
+Table~\ref{tab:w}, drawing training indices with replacement. Direct pair
+comparisons give the mean count $\bar C_T$ and the fraction $\hat a_T$ of
+windows with at least one conflict. The Monte Carlo standard error of the
+mean is $\sqrt{\operatorname{Var}(C_T\mid\Omega)/R}$ from \eqref{eq:var}. Markov's inequality
+bounds the true probability of any conflict by $\min(1,Np)$.
+\begin{table}[H]
+\centering
+\caption{Pair counts and the frequency and probability bound for $C_T\ge1$.}\label{tab:w}
+\begin{tabular}{@{}rrrrrr@{}}
+\toprule
+$T$ & Exact mean & $\bar C_T$ & MC standard error & $\hat a_T$ & Upper bound\\
+\midrule
+2 & 0.00378 & 0.00347 & 0.00019 & 0.00347 & 0.00378 \\
+4 & 0.02267 & 0.02267 & 0.00048 & 0.02242 & 0.02267 \\
+8 & 0.10577 & 0.10588 & 0.00103 & 0.10038 & 0.10577 \\
+16 & 0.45331 & 0.45388 & 0.00215 & 0.36663 & 0.45331 \\
+32 & 1.87367 & 1.87952 & 0.00442 & 0.84868 & 1.00000 \\
+64 & 7.61555 & 7.62676 & 0.00914 & 0.99961 & 1.00000 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\begin{minipage}{.55\linewidth}
+\includegraphics[width=\linewidth]{../results/figures/windows.png}
+\end{minipage}\hfill
+\begin{minipage}{.41\linewidth}
+\caption{Independent windows on the training graph. Both axes use logarithmic
+scales. Most error bars fit inside the markers.}\label{fig:windows}
+\small
+At $T=64$ there are 2,016 possible pairs. Equation~\eqref{eq:var} gives variance
+$8.3511$, compared with $7.5868$ if all indicators were independent. The simulated
+variance is $8.4070$.
+\end{minipage}
+\end{figure}
+
+All six means lie within $1.6$ Monte Carlo standard errors of their predictions.
+At $T=32$ the expected count exceeds one, yet about $15\%$ of sampled windows
+are conflict-free. This illustrates how much information the capped bound can lose.
+\newpage
+
+\subsection{Paired training runs}
+We fixed rank $k=20$, $\eta=0.01$, $\lambda=0.02$ and five epochs. For each
+seed from 0 to 4, we used separate random streams for independent
+$\mathcal N(0,0.1^2)$ factor entries and epoch permutations. All four batch
+sizes share these draws within each seed. We report the square root of the
+mean squared residual over all test ratings, without clipping predictions. For 32 test
+records with unseen movies we predict the training mean, $3.52835$. Using
+that constant everywhere gives test RMSE $1.15368$.
+
+\begin{table}[H]
+\centering\small
+\caption{Training results across five paired seeds. Each SD is a sample standard
+deviation. $\Delta$ is the per-seed RMSE minus its value at $B=1$.}\label{tab:mf}
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}rrrrrrrr@{}}
+\toprule
+&\multicolumn{3}{c}{Retained fraction}&\multicolumn{2}{c}{Test RMSE}&\multicolumn{2}{c}{$\Delta$}\\
+\cmidrule(lr){2-4}\cmidrule(lr){5-6}\cmidrule(l){7-8}
+$B$ & Predicted & Mean & SD & Mean & SD & Mean & SD\\
+\midrule
+1 & 1.00000 & 1.00000 & 0.00000 & 1.01523 & 0.00130 & 0.00000 & 0.00000 \\
+16 & 0.98607 & 0.98596 & 0.00007 & 1.01575 & 0.00122 & 0.00052 & 0.00023 \\
+64 & 0.94406 & 0.94390 & 0.00030 & 1.01793 & 0.00126 & 0.00270 & 0.00032 \\
+512 & 0.67853 & 0.67854 & 0.00026 & 1.04231 & 0.00093 & 0.02707 & 0.00083 \\
+\bottomrule
+\end{tabular}
+\end{table}
+\begin{figure}[H]
+\centering
+\includegraphics[width=.485\linewidth]{../results/figures/retention.png}\hfill
+\includegraphics[width=.485\linewidth]{../results/figures/rmse.png}
+\caption{Retention and test error on the same shuffled training runs.
+Lines connect the four evaluated batch sizes on a log scale.
+The right panel shows the spread across seeds.}\label{fig:training}
+\end{figure}
+
+\section{Discussion and conclusion}
+The largest absolute gap between predicted and mean retention was $0.000159$.
+For $B=512$ each epoch had 156 full batches and one batch of 128. Weighting
+by attempted writes gives mean retention $0.67854$. Across all five seeds,
+test RMSE rose from $B=1$ to $B=512$, with a mean paired increase of $0.02707$
+(sample SD $0.00083$, computed before rounding). On the $19{,}968$ test ratings
+whose movies appeared in training, the two mean errors were $1.01318$ and $1.04035$.
+
+Degrees predict the frequency of competing writes under a specified sampling
+law. The test errors describe one split, a fixed pass budget and one overwrite
+rule. Seed variation measures sensitivity to initialization and order. It
+does not measure uncertainty over new datasets. A useful next experiment
+would keep the same snapshots and sum the proposed increments per block to isolate
+the effect of dropping writes. Assessing actual speedup would require a parallel
+implementation and timing data.
+\newpage
+
+\section*{Reproduction notes}
+
+\paragraph{Protocol.}
+The experiment reads the two rating files from a checksum-verified archive,
+keeps their row order and numbers endpoints by first appearance, starting with
+training. The fit allocates factors only for training IDs. Each seed initializes
+two child streams via NumPy's \texttt{SeedSequence}. We shuffle the same index
+array in place each epoch. For independent windows, the random number
+generator uses the seed sequence $[2026,T]$. Each trial compares user and movie
+IDs directly, counting a pair once even if both endpoints match.
+
+\paragraph{Numerical checks.}
+The tests enumerate small graphs with repeated labels, compare shuffled and
+independent occupancy and verify the covariance term in \eqref{eq:var}.
+A hand calculation checks the winning writes. A second check compares the
+sequential implementation with a sequence of one-record snapshots.
+The repository's \texttt{results/metrics} directory contains the values
+behind Tables~\ref{tab:w} and~\ref{tab:mf}, including the individual runs.
+
+\paragraph{Comparison with the course experiment.}
+The original seed-zero protocol used random factors for unseen movies and
+weighted each batch equally. Replaying it gives test errors of $1.0155$,
+$1.0165$, $1.0189$ and $1.0451$ in ascending order of $B$. For $B=512$,
+the retained fraction is $0.67971$ under equal batch weighting and $0.67870$
+under equal write weighting. The original prediction of $0.67671$ applied
+to a full batch of independent draws. Equation~\eqref{eq:ret} accounts for
+shuffling and the shorter final batch. The paired study also uses separate
+random streams and a training-mean prediction for unseen movies.
+
+\paragraph{Attribution.}
+This December 2026 revision of our course project for Probabilistic Analysis
+in High Dimensions at Sharif University of Technology uses data collected by
+the GroupLens Research Project at the University of Minnesota.
+
+\begin{thebibliography}{9}
+\bibitem{hogwild} F. Niu, B. Recht, C. R\'{e} and S. J. Wright.
+\href{https://papers.nips.cc/paper/2011/file/218a0aefd1d1a4be65601cc6ddc1520e-Paper.pdf}{Hogwild! A lock-free approach to parallelizing stochastic gradient descent}.
+\emph{Advances in Neural Information Processing Systems} 24, 2011.
+\bibitem{gemulla} R. Gemulla, P. J. Haas, E. Nijkamp and Y. Sismanis.
+\href{https://doi.org/10.1145/2020408.2020426}{Large-scale matrix factorization with distributed stochastic gradient descent}.
+\emph{KDD}, pp.~69--77, 2011.
+\bibitem{koren} Y. Koren, R. Bell and C. Volinsky.
+\href{https://doi.org/10.1109/MC.2009.263}{Matrix factorization techniques for recommender systems}.
+\emph{Computer}, 42(8), pp.~30--37, 2009.
+\bibitem{mcdiarmid} C. McDiarmid.
+\href{https://doi.org/10.1017/CBO9781107359949.008}{On the method of bounded differences}.
+\emph{Surveys in Combinatorics, 1989}, pp.~148--188. Cambridge University Press, 1989.
+\bibitem{harper} F. M. Harper and J. A. Konstan.
+\href{https://doi.org/10.1145/2827872}{The MovieLens datasets: History and context}.
+\emph{ACM Transactions on Interactive Intelligent Systems}, 5(4), Article 19, 2015.
+\end{thebibliography}
+
+\end{document}
