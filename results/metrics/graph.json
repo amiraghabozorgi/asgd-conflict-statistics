@@ -1,0 +1,51 @@
+{
+  "sha256": "50d2a982c66986937beb9ffb3aa76efe955bf3d5c6b761f4e3a7cd717c6a3229",
+  "settings": {
+    "seeds": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "batch_sizes": [
+      1,
+      16,
+      64,
+      512
+    ],
+    "workers": [
+      2,
+      4,
+      8,
+      16,
+      32,
+      64
+    ],
+    "replicates": 100000,
+    "simulation_seed": 2026,
+    "model": {
+      "rank": 20,
+      "learning_rate": 0.01,
+      "penalty": 0.02,
+      "epochs": 5,
+      "init_sd": 0.1
+    }
+  },
+  "train": 80000,
+  "test": 20000,
+  "users": 943,
+  "items": 1650,
+  "full_users": 943,
+  "full_items": 1682,
+  "cold_ratings": 32,
+  "train_mean": 3.52835,
+  "mean_rmse": 1.1536759477860323,
+  "user_h": 0.0020942190625,
+  "item_h": 0.0016958378125,
+  "joint_h": 1.25e-05,
+  "pair": 0.003777556875,
+  "distinct_pair": 0.0037651039387992346,
+  "uniform": 0.0016658632989491951,
+  "shared_cov": 3.0573672241089846e-06
+}
